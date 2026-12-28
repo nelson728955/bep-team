@@ -4,14 +4,15 @@ import {
   modal, options, toast, avatar, emptyState, confirmDialog,
 } from '../ui.js';
 
-const state = { start: weekStart(today()), user: '', view: 'week' };
+const state = { start: weekStart(today()), user: '', view: 'week', customEnd: null };
 
 export async function render(root, ctx) {
   const daily = state.view === 'day';
   const biweekly = state.view === 'biweek';
+  const custom = state.view === 'custom';
   const step = daily ? 1 : biweekly ? 14 : 7;
   const align = biweekly ? biweeklyStart : weekStart;
-  const end = addDays(state.start, step - 1);
+  const end = custom ? state.customEnd : addDays(state.start, step - 1);
   const department = ['FOH', 'BOH'].includes(state.user) ? state.user : null;
   const [allPunches, clock] = await Promise.all([
     api(`/punches?start=${state.start}&end=${end}${ctx.isManager && state.user && !department ? '&user=' + state.user : ''}`),
@@ -75,12 +76,12 @@ export async function render(root, ctx) {
       <div class="card">
         <div class="card-head">
           <div class="toolbar">
-            <div class="seg"><button type="button" data-view="day" class="${daily ? 'on' : ''}">Day</button><button type="button" data-view="week" class="${state.view === 'week' ? 'on' : ''}">Week</button><button type="button" data-view="biweek" class="${biweekly ? 'on' : ''}">Biweekly</button></div>
-            <button class="btn btn-sm" data-nav="-${step}" aria-label="Previous ${daily ? 'day' : biweekly ? 'two-week period' : 'week'}">‹</button>
+            <div class="seg"><button type="button" data-view="day" class="${daily ? 'on' : ''}">Day</button><button type="button" data-view="week" class="${state.view === 'week' ? 'on' : ''}">Week</button><button type="button" data-view="biweek" class="${biweekly ? 'on' : ''}">Biweekly</button><button type="button" data-view="custom" class="${custom ? 'on' : ''}">Custom</button></div>
+            ${!custom ? `<button class="btn btn-sm" data-nav="-${step}" aria-label="Previous ${daily ? 'day' : biweekly ? 'two-week period' : 'week'}">‹</button>
             <strong>${daily ? fmtDateLong(state.start) : fmtRange(state.start, end)}</strong>
             <button class="btn btn-sm" data-nav="${step}" aria-label="Next ${daily ? 'day' : biweekly ? 'two-week period' : 'week'}">›</button>
             <button class="btn btn-sm" data-nav="today">${daily ? 'Today' : biweekly ? 'This biweek' : 'This week'}</button>
-            <input type="date" data-date value="${state.start}" aria-label="Choose ${daily ? 'day' : 'a date in the week'}" style="width:auto">
+            <input type="date" data-date value="${state.start}" aria-label="Choose ${daily ? 'day' : 'a date in the week'}" style="width:auto">` : `<form data-custom-range class="toolbar"><label class="field" style="margin:0"><span>From</span><input type="date" name="start" value="${state.start}" required aria-label="Start date"></label><label class="field" style="margin:0"><span>To</span><input type="date" name="end" value="${end}" required aria-label="End date"></label><button type="submit" class="btn btn-primary">Apply range</button></form>`}
           </div>
           ${M ? `<div class="toolbar">
             <select data-user style="width:auto;height:30px">${options([['FOH', 'Front of House'], ['BOH', 'Back of House'], ...ctx.activeUsers().map((u) => [u.id, u.name])], state.user, { blank: 'All employees' })}</select>
@@ -103,7 +104,7 @@ export async function render(root, ctx) {
                 <td>${flags(p)}</td>
                 <td>${p.approved ? '<span class="pill pill-good">Approved</span>' : p.clock_out ? '<span class="pill pill-warn">Pending</span>' : '<span class="pill pill-muted">Open</span>'}</td>
                 ${M ? `<td class="right punch-actions">${!p.approved && p.clock_out ? `<button class="btn btn-sm" data-approve="${p.id}">Approve</button> ` : ''}<button class="btn btn-sm" data-edit="${p.id}">Edit</button></td>` : ''}
-              </tr>`).join('') : `<tr><td colspan="10">${emptyState(daily ? 'No punches this day' : 'No punches this week')}</td></tr>`}
+              </tr>`).join('') : `<tr><td colspan="10">${emptyState(custom ? 'No punches in this date range' : daily ? 'No punches this day' : 'No punches this week')}</td></tr>`}
             </tbody>
           </table>
         </div>
@@ -116,7 +117,7 @@ export async function render(root, ctx) {
           <ul class="list">${openNow.length ? openNow.map((p) => `<li><div class="person" style="flex:1">${avatar(ctx.userName(p.user_id), ctx.userColor(p.user_id), 'sm')}<div class="meta"><div class="name">${esc(ctx.userName(p.user_id))}</div><div class="role">In at ${fmtClock(p.clock_in)} · ${hrs(p.hours)} hrs so far</div></div></div>${p.break_start ? '<span class="pill pill-info">On break</span>' : ''}</li>`).join('') : `<li>${emptyState('Nobody is clocked in')}</li>`}</ul>
         </div>` : ''}
         <div class="card">
-          <div class="card-head"><h2>${M ? (daily ? 'Hours this day' : biweekly ? 'Hours this biweek' : 'Hours this week') : (daily ? 'My day' : biweekly ? 'My biweek' : 'My week')}</h2></div>
+          <div class="card-head"><h2>${M ? (custom ? 'Hours in selected range' : daily ? 'Hours this day' : biweekly ? 'Hours this biweek' : 'Hours this week') : (custom ? 'My selected range' : daily ? 'My day' : biweekly ? 'My biweek' : 'My week')}</h2></div>
           ${groupedHours || emptyState('No hours yet')}
         </div>
       </div>
@@ -126,15 +127,25 @@ export async function render(root, ctx) {
 
   root.querySelectorAll('[data-view]').forEach(button => button.addEventListener('click', () => {
     const previous = state.view;
+    const previousEnd = end;
     state.view = button.dataset.view;
-    if (state.view === 'biweek') state.start = biweeklyStart(state.start);
+    if (state.view === 'custom') state.customEnd = previousEnd;
+    else if (state.view === 'biweek') state.start = biweeklyStart(state.start);
     else if (state.view === 'week') state.start = weekStart(state.start);
     else if (previous !== 'day' && state.start === weekStart(today())) state.start = today();
     render(root, ctx);
   }));
-  root.querySelector('[data-date]').addEventListener('change', event => {
+  root.querySelector('[data-date]')?.addEventListener('change', event => {
     if (!event.target.value) return;
     state.start = daily ? event.target.value : align(event.target.value);
+    render(root, ctx);
+  });
+  root.querySelector('[data-custom-range]')?.addEventListener('submit', event => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const start = form.elements.start.value, finish = form.elements.end.value;
+    if (!start || !finish || finish < start) { toast('End date must be on or after the start date.', 'error'); return; }
+    state.start = start; state.customEnd = finish;
     render(root, ctx);
   });
   root.querySelectorAll('[data-nav]').forEach((b) => b.addEventListener('click', () => {
@@ -154,7 +165,7 @@ export async function render(root, ctx) {
   root.querySelector('[data-user]').addEventListener('change', (e) => { state.user = e.target.value; render(root, ctx); });
   root.querySelector('[data-add]').addEventListener('click', () => punchModal(ctx, null, () => render(root, ctx)));
   root.querySelector('[data-approve-all]').addEventListener('click', async () => {
-    if (!(await confirmDialog(`Approve ${pendingIds.length} completed punch(es) for this ${daily ? 'day' : biweekly ? 'two-week period' : 'week'}?`, { confirmLabel: 'Approve all' }))) return;
+    if (!(await confirmDialog(`Approve ${pendingIds.length} completed punch(es) for this ${custom ? 'date range' : daily ? 'day' : biweekly ? 'two-week period' : 'week'}?`, { confirmLabel: 'Approve all' }))) return;
     const r = await api('/punches/approve', { method: 'POST', body: { ids: pendingIds } });
     toast(`Approved ${r.approved} punch(es)`);
     render(root, ctx);
